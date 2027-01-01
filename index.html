@@ -1,0 +1,1243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>NTPL Attendance Manager</title>
+
+  <!-- PWA -->
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#1e3a8a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="NTPL Att">
+  <meta name="application-name" content="NTPL Attendance">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+
+  <link rel="stylesheet" href="/styles.css">
+
+  <style>
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    .status-badge { font-size: 11px; font-weight: 700; border-radius: 6px; padding: 3px 8px; display: inline-block; white-space: nowrap; }
+    .badge-P { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+    .badge-A { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+    .badge-L { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+    .badge-WFH { background: #dbeafe; color: #1d4ed8; border: 1px solid #bfdbfe; }
+    .badge-S { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+    .badge-H { background: #f3e8ff; color: #7e22ce; border: 1px solid #e9d5ff; }
+    .badge-SV { background: #cffafe; color: #155e75; border: 1px solid #a5f3fc; }
+    .badge-CPV { background: #ccfbf1; color: #115e59; border: 1px solid #99f6e4; }
+    .badge-HALF { background: #ffedd5; color: #9a3412; border: 1px solid #fed7aa; }
+
+    /* Table form controls */
+    .fld {
+      border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px 8px;
+      font-size: 12px; background: #fff; outline: none; min-height: 30px;
+    }
+    .fld:focus { box-shadow: 0 0 0 2px #3b82f6; border-color: transparent; }
+
+    /* Sync badge */
+    #syncBadge { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700;
+      padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.3); }
+    #syncBadge .dot { width: 8px; height: 8px; border-radius: 50%; background: #94a3b8; }
+    #syncBadge[data-state="ok"] .dot { background: #4ade80; }
+    #syncBadge[data-state="syncing"] .dot { background: #60a5fa; animation: pulse 1s ease-in-out infinite; }
+    #syncBadge[data-state="pending"] .dot { background: #fbbf24; }
+    #syncBadge[data-state="offline"] { background: #f59e0b; color: #0f172a; border-color: #f59e0b; }
+    #syncBadge[data-state="offline"] .dot { background: #0f172a; }
+    @keyframes pulse { 50% { opacity: .35; } }
+    @media (prefers-reduced-motion: reduce) { #syncBadge .dot { animation: none !important; } }
+
+    /* Tabs: pills on desktop, bottom nav on phones */
+    #tabs { display: flex; gap: .5rem; margin-bottom: 1rem; overflow-x: auto; padding-bottom: 4px; }
+    .tab { display: flex; align-items: center; gap: 6px; padding: .5rem 1rem; border-radius: 8px; font-weight: 600; font-size: 12px;
+      background: #e2e8f0; color: #334155; transition: background .15s; white-space: nowrap; }
+    .tab:hover { background: #cbd5e1; }
+    .tab.active { background: #0f172a; color: #fff; }
+    .tab svg { display: none; width: 22px; height: 22px; }
+
+    /* Overflow menu */
+    #menu { position: absolute; right: 0; top: calc(100% + 6px); min-width: 210px; background: #fff; color: #1e293b;
+      border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: 0 10px 30px rgba(15,23,42,.25); padding: 6px; z-index: 60; }
+    #menu button { display: block; width: 100%; text-align: left; padding: 10px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; }
+    #menu button:hover, #menu button:focus-visible { background: #f1f5f9; }
+
+    /* ---------- Phone layout ---------- */
+    @media screen and (max-width: 767px) {
+      body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+      input, select, textarea { font-size: 16px !important; }  /* stops iOS zoom-on-focus */
+      .fld { font-size: 16px; padding: 9px 10px; min-height: 44px; width: 100%; }
+      button, .tab { min-height: 40px; }
+
+      #tabs { position: fixed; left: 0; right: 0; bottom: 0; margin: 0; gap: 0; padding: 0 0 env(safe-area-inset-bottom);
+        background: #fff; border-top: 1px solid #e2e8f0; z-index: 40; overflow: visible; box-shadow: 0 -4px 16px rgba(15,23,42,.06); }
+      .tab { flex: 1; flex-direction: column; justify-content: center; gap: 2px; border-radius: 0; background: transparent;
+        color: #64748b; font-size: 10px; padding: 8px 0 6px; min-height: 56px; }
+      .tab:hover { background: transparent; }
+      .tab.active { background: transparent; color: #1e3a8a; box-shadow: inset 0 3px 0 #1e3a8a; }
+      .tab svg { display: block; }
+
+      /* Tables become stacked cards */
+      .rtable { min-width: 0 !important; }
+      .rtable thead { display: none; }
+      .rtable, .rtable tbody { display: block; }
+      .rtable tr { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; padding: 14px 4px; border-bottom: 1px solid #e2e8f0; }
+      .rtable tbody tr:last-child { border-bottom: 0; }
+      .rtable td { display: block; padding: 0 !important; min-width: 0; text-align: left !important; }
+      .rtable td[data-label]::before { content: attr(data-label); display: block; font-size: 10px; font-weight: 700;
+        text-transform: uppercase; letter-spacing: .05em; color: #94a3b8; margin-bottom: 3px; }
+      .rtable .c-name { order: 1; grid-column: 1 / -1; font-size: 15px; }
+      .rtable .c-id { order: 2; }
+      .rtable .c-sup { order: 3; }
+      .rtable .c-status { order: 4; grid-column: 1 / -1; }
+      .rtable .c-status .fld { flex: 1; }
+      .rtable .c-in { order: 5; }
+      .rtable .c-out { order: 6; }
+      .rtable .c-hrs { order: 7; grid-column: 1 / -1; }
+      .rtable .c-rem { order: 8; grid-column: 1 / -1; }
+      .rtable .c-act { grid-column: 1 / -1; display: flex !important; gap: 8px; justify-content: flex-end; order: 9; }
+      .rtable .c-act button { flex: 1; min-height: 42px; margin: 0 !important; }
+      .rtable.cols4 tr { grid-template-columns: repeat(4, 1fr); }
+      .rtable.cols4 .c-name { grid-column: 1 / -1; }
+      .rtable.cols4 .c-num { text-align: center !important; }
+      .rtable.cols4 .c-num::before { text-align: center; }
+      .rtable.cols4 .c-id { grid-column: 1 / -1; }
+      .rtable.cols4 .c-num { order: 3; }
+    }
+
+    .now-btn { font-size: 11px; font-weight: 700; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 0 8px; }
+    .c-in .flex .fld, .c-out .flex .fld { flex: 1; min-width: 0; }
+    .muster { border-collapse: separate; border-spacing: 0; font-size: 11px; }
+    .muster th, .muster td { border-bottom: 1px solid #e2e8f0; border-right: 1px solid #f1f5f9; padding: 4px 3px; text-align: center; min-width: 30px; }
+    .muster thead th { background: #f8fafc; color: #64748b; font-weight: 700; position: sticky; top: 0; }
+    .muster th span { display: block; font-size: 9px; font-weight: 600; color: #94a3b8; }
+    .muster .sun { background: #f1f5f9; }
+    .muster th:first-child, .muster td:first-child { position: sticky; left: 0; background: #fff; text-align: left; min-width: 120px; max-width: 150px; padding-left: 8px; z-index: 1; border-right: 1px solid #e2e8f0; }
+    .muster thead th:first-child { background: #f8fafc; z-index: 2; }
+    .muster .status-badge { padding: 1px 3px; font-size: 10px; border-radius: 4px; }
+    .muster .tot { font-weight: 800; background: #f8fafc; }
+    @media print {
+      @page { size: landscape; margin: 8mm; }
+      header, .no-print, #tabs, footer, #menu { display: none !important; }
+      body { background: white; color: black; padding: 0; }
+      .panel, section { box-shadow: none !important; border: none !important; padding: 0 !important; }
+      .table-wrap { overflow: visible !important; border: none !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col justify-between">
+
+  <!-- Header -->
+  <header class="sticky top-0 z-30 bg-gradient-to-r from-blue-900 via-blue-800 to-indigo-900 text-white px-4 pb-3 md:px-8 shadow-md"
+          style="padding-top: calc(0.75rem + env(safe-area-inset-top)); padding-left: max(1rem, env(safe-area-inset-left)); padding-right: max(1rem, env(safe-area-inset-right));">
+    <div class="max-w-7xl mx-auto flex justify-between items-center gap-3">
+      <div class="min-w-0">
+        <h1 class="text-lg md:text-2xl font-bold tracking-tight truncate">NTPL Attendance Manager</h1>
+        <p class="hidden md:block text-blue-200 text-xs mt-0.5">Employee Attendance • Monthly Register • Dynamic Analytics</p>
+      </div>
+      <div class="flex items-center gap-2 no-print relative">
+        <button id="syncBadge" type="button" data-state="syncing" aria-live="polite" title="Tap to sync now">
+          <span class="dot"></span><span class="lbl">Connecting…</span>
+        </button>
+        <button id="menuBtn" type="button" aria-label="More options" aria-haspopup="true" aria-expanded="false"
+                class="w-10 h-10 flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 border border-white/30">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+        </button>
+        <div id="menu" class="hidden" role="menu">
+          <button type="button" role="menuitem" onclick="menuDo(exportBackup)">Export Backup</button>
+          <button type="button" role="menuitem" onclick="menuDo(() => $('backupFile').click())">Import Backup</button>
+          <button type="button" role="menuitem" onclick="menuDo(openSettings)">Shift settings</button>
+          <button type="button" role="menuitem" onclick="menuDo(() => flush(true))">Sync now</button>
+          <button type="button" role="menuitem" id="installBtn" class="hidden" onclick="menuDo(installApp)">Install app</button>
+          <button type="button" role="menuitem" id="iosInstallBtn" class="hidden" onclick="menuDo(iosInstallHelp)">Install on iPhone / iPad</button>
+        </div>
+        <input id="backupFile" type="file" accept=".json,application/json" class="hidden" onchange="importBackup(event)">
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-7xl w-full mx-auto px-3 md:px-6 my-4 md:my-6 flex-1"
+        style="padding-left: max(0.75rem, env(safe-area-inset-left)); padding-right: max(0.75rem, env(safe-area-inset-right));">
+
+    <!-- Global Controls Toolbar -->
+    <section class="bg-white border border-slate-200 rounded-2xl p-3 md:p-4 shadow-sm mb-4 md:mb-6 no-print">
+      <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+        <div class="flex flex-col gap-1">
+          <label for="monthPick" class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Month</label>
+          <input type="month" id="monthPick" class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none w-full">
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="searchBox" class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Search</label>
+          <input id="searchBox" type="search" placeholder="Name or ID..." autocomplete="off" class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none w-full">
+        </div>
+
+        <button type="button" id="moreToggle" aria-expanded="false" class="md:hidden col-span-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-100 rounded-lg py-2.5">
+          Filters &amp; quick actions ▾
+        </button>
+
+        <div id="moreFilters" class="hidden md:contents">
+          <div class="flex flex-col gap-1">
+            <label for="supervisorFilter" class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Supervisor</label>
+            <select id="supervisorFilter" class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none w-full">
+              <option value="">All Supervisors</option>
+            </select>
+          </div>
+          <div class="flex flex-col gap-1">
+            <label for="bulkStatus" class="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Quick Action</label>
+            <select id="bulkStatus" class="border border-slate-300 rounded-lg px-3 py-2 text-sm bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none w-full">
+              <option value="">Choose Status</option>
+            </select>
+          </div>
+          <div class="col-span-2 lg:col-span-1 flex gap-2">
+            <button onclick="bulkApply()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-3 rounded-lg text-xs transition shadow-sm">Apply to day</button>
+            <button onclick="confirmClearMonth()" class="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold py-2.5 px-3 rounded-lg text-xs transition">Clear Month</button>
+          </div>
+          <div class="col-span-2 lg:col-span-5 mt-1 pt-3 border-t border-slate-100 flex flex-wrap gap-2 items-center text-xs">
+            <span class="font-bold text-slate-400 uppercase tracking-wider text-[10px]">Auto-fill:</span>
+            <button onclick="autoFillSundays()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-md font-medium transition">Mark Sundays (S)</button>
+            <button onclick="openHolidayModal()" class="bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 px-3 py-2 rounded-md font-medium transition">Mark Holiday (H)</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Dashboard Statistics -->
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 md:gap-3 mb-4 md:mb-6" id="stats"></div>
+
+    <!-- View Navigation (bottom bar on phones) -->
+    <nav id="tabs" class="no-print" aria-label="Views">
+      <button class="tab active" data-tab="register" onclick="showTab('register')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9 12l2 2 4-4M9 17h6"/></svg>
+        <span>Register</span>
+      </button>
+      <button class="tab" data-tab="calendar" onclick="showTab('calendar')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+        <span>Calendar</span>
+      </button>
+      <button class="tab" data-tab="muster" onclick="showTab('muster')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/></svg>
+        <span>Muster</span>
+      </button>
+      <button class="tab" data-tab="employees" onclick="showTab('employees')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.6a3.5 3.5 0 010 6.8M18 14.3c2 .8 3.5 2.6 3.5 5.7"/></svg>
+        <span>Employees</span>
+      </button>
+      <button class="tab" data-tab="reports" onclick="showTab('reports')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V4M4 20h16M8 16v-5M13 16V8M18 16v-3"/></svg>
+        <span>Reports</span>
+      </button>
+    </nav>
+
+    <!-- Section: Daily Register -->
+    <section id="register" class="bg-white border border-slate-200 rounded-2xl p-3 md:p-6 shadow-sm mb-6">
+      <div class="flex flex-col lg:flex-row justify-between lg:items-center gap-3 mb-4">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">Attendance Register</h2>
+          <p id="dayLabel" class="text-xs text-slate-500"></p>
+        </div>
+        <div class="flex items-center gap-2 justify-between lg:justify-end no-print">
+          <div class="flex items-center gap-1.5">
+            <button onclick="shiftDate(-1)" aria-label="Previous day" class="w-10 h-10 bg-slate-100 hover:bg-slate-200 rounded-lg font-bold text-slate-700">‹</button>
+            <input type="date" id="datePick" aria-label="Date" class="border border-slate-300 rounded-lg px-2.5 py-2 text-sm bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+            <button onclick="shiftDate(1)" aria-label="Next day" class="w-10 h-10 bg-slate-100 hover:bg-slate-200 rounded-lg font-bold text-slate-700">›</button>
+            <button onclick="gotoDate(todayStr())" class="px-3 h-10 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-semibold">Today</button>
+          </div>
+          <div class="hidden sm:flex gap-2">
+            <button onclick="exportCSV()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-3 py-2 rounded-lg text-xs transition">CSV</button>
+            <button onclick="window.print()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-3 py-2 rounded-lg text-xs transition">Print</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-wrap overflow-x-auto md:border md:border-slate-200 rounded-xl">
+        <table class="rtable w-full text-left border-collapse md:min-w-[850px]">
+          <thead>
+            <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <th class="p-3">Emp ID</th>
+              <th class="p-3">Employee Name</th>
+              <th class="p-3">Supervisor</th>
+              <th class="p-3">Status</th>
+              <th class="p-3">In Time</th>
+              <th class="p-3">Out Time</th>
+              <th class="p-3">Hours Worked</th>
+              <th class="p-3">Remarks</th>
+            </tr>
+          </thead>
+          <tbody id="dailyRows" class="divide-y divide-slate-100 text-xs"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section: Calendar View -->
+    <section id="calendar" class="bg-white border border-slate-200 rounded-2xl p-3 md:p-6 shadow-sm mb-6 hidden">
+      <div class="flex justify-between items-center mb-4 gap-2">
+        <h2 class="text-lg font-bold text-slate-900">Monthly Calendar</h2>
+        <span class="text-sm font-semibold text-blue-700 bg-blue-50 px-3 py-1 rounded-lg border border-blue-100" id="calendarTitle"></span>
+      </div>
+      <div class="grid grid-cols-7 gap-1 sm:gap-2" id="calendarGrid"></div>
+      <p class="text-[11px] text-slate-400 mt-3">Green = employees marked Present that day. Blue = marked / total. Tap a day to open it in the register.</p>
+    </section>
+
+    <!-- Section: Muster Roll -->
+    <section id="muster" class="bg-white border border-slate-200 rounded-2xl p-3 md:p-6 shadow-sm mb-6 hidden">
+      <div class="flex justify-between items-center mb-4 gap-2 flex-wrap">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">Muster Roll <span id="musterTitle" class="text-sm font-semibold text-blue-700"></span></h2>
+          <p class="text-xs text-slate-500">Whole month at a glance: every employee, every day.</p>
+        </div>
+        <div class="flex gap-2 no-print">
+          <button onclick="exportMuster()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-3 py-2 rounded-lg text-xs transition">CSV</button>
+          <button onclick="window.print()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-3 py-2 rounded-lg text-xs transition">Print</button>
+        </div>
+      </div>
+      <div class="table-wrap overflow-auto border border-slate-200 rounded-xl max-h-[70vh]">
+        <table class="muster w-full"><thead id="musterHead"></thead><tbody id="musterBody"></tbody></table>
+      </div>
+      <p class="text-[11px] text-slate-400 mt-3">Payable = P + &frac12;&times;(P/2) + WFH + Visits + Sunday + Holiday + Leave. Absent and the other half of a half-day are unpaid.</p>
+    </section>
+
+    <!-- Section: Employee Master -->
+    <section id="employees" class="bg-white border border-slate-200 rounded-2xl p-3 md:p-6 shadow-sm mb-6 hidden">
+      <div class="flex justify-between items-center mb-4 gap-2">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">Employee Master</h2>
+          <p class="text-xs text-slate-500">Personnel directory and supervisor assignments.</p>
+        </div>
+        <button onclick="openEmployee()" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2.5 rounded-lg text-xs transition shadow-sm whitespace-nowrap">+ Add Employee</button>
+      </div>
+      <div class="table-wrap overflow-x-auto md:border md:border-slate-200 rounded-xl">
+        <table class="rtable w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <th class="p-3">Emp ID</th>
+              <th class="p-3">Full Name</th>
+              <th class="p-3">Supervisor</th>
+              <th class="p-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="employeeRows" class="divide-y divide-slate-100 text-xs"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section: Monthly Reports -->
+    <section id="reports" class="bg-white border border-slate-200 rounded-2xl p-3 md:p-6 shadow-sm mb-6 hidden">
+      <div class="flex justify-between items-center mb-4 gap-2">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">Monthly Summary</h2>
+          <p class="text-xs text-slate-500">Attendance codes per employee for the selected month.</p>
+        </div>
+        <button onclick="exportReport()" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2.5 rounded-lg text-xs transition shadow-sm whitespace-nowrap">Export CSV</button>
+      </div>
+      <div class="table-wrap overflow-x-auto md:border md:border-slate-200 rounded-xl">
+        <table class="rtable cols4 w-full text-left border-collapse md:min-w-[750px]">
+          <thead>
+            <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              <th class="p-3">Emp ID</th>
+              <th class="p-3">Employee</th>
+              <th class="p-3 text-center">Present (P)</th>
+              <th class="p-3 text-center">Half Day (P/2)</th>
+              <th class="p-3 text-center">Absent (A)</th>
+              <th class="p-3 text-center">Leave (L)</th>
+              <th class="p-3 text-center">WFH</th>
+              <th class="p-3 text-center">Visits</th>
+              <th class="p-3 text-center">Sun/Holi</th>
+              <th class="p-3 text-center">Late</th>
+              <th class="p-3 text-center">Payable Days</th>
+              <th class="p-3 text-center">Total Marked</th>
+            </tr>
+          </thead>
+          <tbody id="reportRows" class="divide-y divide-slate-100 text-xs"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="hidden md:block text-center text-xs text-slate-400 py-4 border-t border-slate-200 bg-white no-print">
+    NTPL Attendance Manager • Installable web app • Data is stored on the server (SQLite) and cached on this device for offline use.
+  </footer>
+
+  <!-- Modal: Add / Edit Employee -->
+  <div id="modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 z-50 hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="bg-white rounded-t-2xl sm:rounded-2xl p-6 w-full max-w-md shadow-2xl border border-slate-100" style="padding-bottom: calc(1.5rem + env(safe-area-inset-bottom));">
+      <h3 id="modalTitle" class="text-lg font-bold text-slate-900 mb-4">Add Employee</h3>
+      <div class="flex flex-col gap-3">
+        <div>
+          <label for="empId" class="text-xs font-bold text-slate-500 uppercase">Employee ID</label>
+          <input id="empId" autocomplete="off" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+        <div>
+          <label for="empName" class="text-xs font-bold text-slate-500 uppercase">Employee Name</label>
+          <input id="empName" autocomplete="off" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+        <div>
+          <label for="empSupervisor" class="text-xs font-bold text-slate-500 uppercase">Supervisor</label>
+          <input id="empSupervisor" autocomplete="off" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 mt-6">
+        <button onclick="closeModal()" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs transition">Cancel</button>
+        <button onclick="saveEmployee()" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg text-xs transition">Save Employee</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Holiday -->
+  <div id="holidayModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 z-50 hidden" role="dialog" aria-modal="true">
+    <div class="bg-white rounded-t-2xl sm:rounded-2xl p-6 w-full max-w-md shadow-2xl border border-slate-100" style="padding-bottom: calc(1.5rem + env(safe-area-inset-bottom));">
+      <h3 class="text-lg font-bold text-slate-900 mb-2">Mark Holiday</h3>
+      <p class="text-xs text-slate-500 mb-4">Applies Holiday (H) to all employees currently shown by the filters.</p>
+      <label for="holidayDatePick" class="text-xs font-bold text-slate-500 uppercase">Holiday Date</label>
+      <input type="date" id="holidayDatePick" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 focus:ring-2 focus:ring-blue-500 outline-none">
+      <div class="flex justify-end gap-2 mt-6">
+        <button onclick="closeHolidayModal()" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs transition">Cancel</button>
+        <button onclick="applyHoliday()" class="px-4 py-2.5 bg-purple-600 hover:bg-purple-700 text-white font-semibold rounded-lg text-xs transition">Apply Holiday</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Shift settings -->
+  <div id="settingsModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 z-50 hidden" role="dialog" aria-modal="true">
+    <div class="bg-white rounded-t-2xl sm:rounded-2xl p-6 w-full max-w-md shadow-2xl border border-slate-100" style="padding-bottom: calc(1.5rem + env(safe-area-inset-bottom));">
+      <h3 class="text-lg font-bold text-slate-900 mb-1">Shift settings</h3>
+      <p class="text-xs text-slate-500 mb-4">Used to flag late arrivals and overtime in the register and reports.</p>
+      <div class="flex flex-col gap-3">
+        <div><label for="setShift" class="text-xs font-bold text-slate-500 uppercase">Shift start</label>
+          <input type="time" id="setShift" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 focus:ring-2 focus:ring-blue-500 outline-none"></div>
+        <div><label for="setGrace" class="text-xs font-bold text-slate-500 uppercase">Grace period (minutes)</label>
+          <input type="number" id="setGrace" min="0" max="180" inputmode="numeric" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 focus:ring-2 focus:ring-blue-500 outline-none"></div>
+        <div><label for="setHours" class="text-xs font-bold text-slate-500 uppercase">Standard work hours per day</label>
+          <input type="number" id="setHours" min="1" max="24" step="0.25" inputmode="decimal" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm mt-1 focus:ring-2 focus:ring-blue-500 outline-none"></div>
+      </div>
+      <div class="flex justify-end gap-2 mt-6">
+        <button onclick="$('settingsModal').classList.add('hidden')" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs transition">Cancel</button>
+        <button onclick="saveSettings()" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg text-xs transition">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: PIN -->
+  <div id="pinModal" class="fixed inset-0 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4 z-[70] hidden" role="dialog" aria-modal="true">
+    <div class="bg-white rounded-2xl p-6 w-full max-w-xs shadow-2xl text-center">
+      <h3 class="text-lg font-bold text-slate-900 mb-1">Enter PIN</h3>
+      <p id="pinMsg" class="text-xs text-slate-500 mb-4">This app is protected.</p>
+      <input id="pinInput" type="password" inputmode="numeric" autocomplete="current-password" class="w-full border border-slate-300 rounded-lg px-3 py-3 text-center text-lg tracking-widest focus:ring-2 focus:ring-blue-500 outline-none">
+      <button onclick="submitPin()" class="w-full mt-4 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg text-sm transition">Unlock</button>
+    </div>
+  </div>
+
+  <!-- Alert / Confirm Modal -->
+  <div id="confirmModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 hidden" role="alertdialog" aria-modal="true">
+    <div class="bg-white rounded-2xl p-6 w-full max-w-sm shadow-2xl border border-slate-100 text-center">
+      <div id="confirmIcon" class="w-12 h-12 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-3 text-xl font-bold">!</div>
+      <h3 id="confirmTitle" class="text-base font-bold text-slate-900 mb-2">Confirmation Needed</h3>
+      <p id="confirmMessage" class="text-sm text-slate-600 mb-6"></p>
+      <div class="flex justify-center gap-2">
+        <button id="confirmCancelBtn" onclick="closeConfirmModal(false)" class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs transition">Cancel</button>
+        <button id="confirmOkBtn" onclick="closeConfirmModal(true)" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg text-xs transition">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    'use strict';
+
+    const statuses = [
+      { code: 'P', label: 'Present' },
+      { code: 'A', label: 'Absent' },
+      { code: 'L', label: 'Leave' },
+      { code: 'WFH', label: 'Work From Home' },
+      { code: 'S', label: 'Sunday' },
+      { code: 'H', label: 'Holiday' },
+      { code: 'SV', label: 'Sale Visit' },
+      { code: 'CPV', label: 'Customer Place Visit' },
+      { code: 'P/2', label: 'Half Day' }
+    ];
+
+    // ---------------------------------------------------------------- State
+    // Server (SQLite) is the source of truth. A local cache + outbox queue lets the
+    // app keep working offline; queued edits are replayed when the server is reachable.
+    const LS_CACHE = 'ntpl_cache_v2';
+    const LS_OUTBOX = 'ntpl_outbox_v2';
+
+    let employees = [];
+    let settings = { shiftStart: '09:30', graceMin: 10, workHours: 8 };
+    let pin = localStorage.getItem('ntpl_pin') || '';
+    let needPin = false;
+    let records = {};          // key: `${empId}_${YYYY-MM-DD}` -> {status,in,out,remarks}
+    let outbox = [];
+    let opSeq = 0;
+    let flushing = false;
+    let pendingPull = false;
+    let serverOnline = null;   // null = unknown yet
+    let activeEdit = null;
+    let confirmCallback = null;
+
+    const $ = id => document.getElementById(id);
+
+    try {
+      const c = JSON.parse(localStorage.getItem(LS_CACHE) || 'null');
+      if (c) { employees = c.employees || []; records = c.records || {}; settings = c.settings || settings; }
+      outbox = JSON.parse(localStorage.getItem(LS_OUTBOX) || '[]');
+    } catch (e) { /* ignore corrupt cache */ }
+
+    function persistCache() {
+      try { localStorage.setItem(LS_CACHE, JSON.stringify({ employees, records, settings })); } catch (e) {}
+    }
+    function persistOutbox() {
+      try { localStorage.setItem(LS_OUTBOX, JSON.stringify(outbox)); } catch (e) {}
+    }
+
+    // ---------------------------------------------------------------- Utils
+    function esc(x) {
+      return String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    const statusByCode = c => statuses.find(s => s.code === c);
+    const badgeClass = code => (code === 'P/2' ? 'badge-HALF' : 'badge-' + code);
+    const key = (id, date) => id + '_' + date;
+    const pad = n => String(n).padStart(2, '0');
+    const dateStr = (y, m, d) => y + '-' + pad(m) + '-' + pad(d);
+    function todayStr() { const t = new Date(); return dateStr(t.getFullYear(), t.getMonth() + 1, t.getDate()); }
+    function month() { return $('monthPick').value || todayStr().slice(0, 7); }
+    function days() { const [y, m] = month().split('-').map(Number); return new Date(y, m, 0).getDate(); }
+    function defaultDateFor(m) { const t = todayStr(); return t.slice(0, 7) === m ? t : m + '-01'; }
+    function currentDate() {
+      const d = $('datePick').value;
+      return d && d.slice(0, 7) === month() ? d : defaultDateFor(month());
+    }
+
+    function filteredEmployees() {
+      const q = $('searchBox').value.toLowerCase().trim(), sup = $('supervisorFilter').value;
+      return employees.filter(e =>
+        (!sup || e.supervisor === sup) &&
+        (!q || e.name.toLowerCase().includes(q) || e.id.toLowerCase().includes(q))
+      );
+    }
+
+    const getRec = (id, date) => records[key(id, date)] || {};
+
+    function calculateHours(inTime, outTime) {
+      if (!inTime || !outTime) return '-';
+      const [h1, m1] = inTime.split(':').map(Number);
+      const [h2, m2] = outTime.split(':').map(Number);
+      let t1 = h1 * 60 + m1, t2 = h2 * 60 + m2;
+      if (t2 < t1) t2 += 24 * 60; // overnight shift
+      const diff = t2 - t1;
+      return `${Math.floor(diff / 60)}h ${diff % 60}m`;
+    }
+
+    const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+    const fmtMins = n => (n >= 60 ? `${Math.floor(n / 60)}h ${n % 60}m` : `${n}m`);
+    function isLate(r) {
+      return (r.status === 'P' || r.status === 'P/2') && !!r.in && toMin(r.in) > toMin(settings.shiftStart) + settings.graceMin;
+    }
+    function otMins(r) {
+      if (r.status !== 'P' || !r.in || !r.out) return 0;
+      let t1 = toMin(r.in), t2 = toMin(r.out);
+      if (t2 < t1) t2 += 1440;
+      return Math.max(0, t2 - t1 - Math.round(settings.workHours * 60));
+    }
+    function hoursHtml(r) {
+      let h = esc(calculateHours(r.in, r.out));
+      if (isLate(r)) h += ' <span class="status-badge badge-A">Late</span>';
+      const ot = otMins(r);
+      if (ot >= 15) h += ` <span class="status-badge badge-WFH">OT ${fmtMins(ot)}</span>`;
+      return h;
+    }
+    const fmtNum = x => (Number.isInteger(x) ? String(x) : x.toFixed(1));
+
+    /** Per-employee totals for the selected month. */
+    function monthStats(e) {
+      const m = month(), n = days();
+      const c = { P: 0, 'P/2': 0, A: 0, L: 0, WFH: 0, SV: 0, CPV: 0, S: 0, H: 0 };
+      let marked = 0, late = 0;
+      for (let d = 1; d <= n; d++) {
+        const r = getRec(e.id, m + '-' + pad(d));
+        if (r.status) { marked++; if (c[r.status] !== undefined) c[r.status]++; }
+        if (isLate(r)) late++;
+      }
+      const totalPresent = c.P + c.WFH + c.SV + c.CPV + (c['P/2'] * 0.5);
+      const payable = totalPresent + c.S + c.H + c.L;
+      return { c, marked, late, totalPresent, payable };
+    }
+
+    // ---------------------------------------------------------------- API + sync
+    async function api(method, url, body) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 15000);
+      let res;
+      try {
+        res = await fetch(url, {
+          method,
+          headers: Object.assign({}, body !== undefined ? { 'Content-Type': 'application/json' } : {}, pin ? { 'x-app-pin': pin } : {}),
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          signal: ctl.signal,
+          cache: 'no-store'
+        });
+      } catch (e) {
+        const err = new Error('Network error');
+        err.network = true;
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (res.status === 204) return null;
+      let data = null;
+      try { data = await res.json(); } catch (e) {}
+      if (!res.ok) {
+        const err = new Error((data && data.error) || 'Request failed (' + res.status + ')');
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    }
+
+    function sendOp(op) {
+      switch (op.t) {
+        case 'rec': return api('PUT', `/api/records/${encodeURIComponent(op.empId)}/${op.date}`, op.patch);
+        case 'bulk': return api('POST', '/api/records/bulk', { items: op.items, status: op.status, onlyEmpty: op.onlyEmpty });
+        case 'clearMonth': return api('DELETE', '/api/records?month=' + op.month);
+        case 'empAdd': return api('POST', '/api/employees', op.emp);
+        case 'empUpd': return api('PUT', '/api/employees/' + encodeURIComponent(op.oldId), op.emp);
+        case 'settings': return api('PUT', '/api/settings', op.settings);
+        case 'empDel': return api('DELETE', '/api/employees/' + encodeURIComponent(op.id));
+      }
+      return Promise.resolve();
+    }
+
+    function enqueue(op) {
+      opSeq++;
+      outbox.push(op);
+      persistOutbox();
+      setSync();
+      flush();
+    }
+
+    function setSync() {
+      const b = $('syncBadge');
+      let state, label;
+      if (flushing) { state = 'syncing'; label = 'Syncing…'; }
+      else if (needPin) { state = 'offline'; label = 'PIN needed'; }
+      else if (serverOnline === false) { state = 'offline'; label = outbox.length ? `Offline · ${outbox.length} pending` : 'Offline'; }
+      else if (outbox.length) { state = 'pending'; label = outbox.length + ' pending'; }
+      else if (serverOnline === true) { state = 'ok'; label = 'Synced'; }
+      else { state = 'syncing'; label = 'Connecting…'; }
+      b.dataset.state = state;
+      b.querySelector('.lbl').textContent = label;
+    }
+
+    async function flush(wantPull = false) {
+      if (flushing) { pendingPull = pendingPull || wantPull; return; }
+      flushing = true;
+      pendingPull = wantPull;
+      setSync();
+      const problems = [];
+      try {
+        do {
+          while (outbox.length) {
+            const op = outbox[0];
+            try {
+              await sendOp(op);
+            } catch (err) {
+              if (err.network || !err.status || err.status >= 500 || err.status === 401) throw err;       // retry later
+              const harmless = err.status === 404 || (err.status === 409 && op.t === 'empAdd');
+              if (!harmless) problems.push(err.message);                            // rejected: drop it
+              pendingPull = true;
+            }
+            outbox.shift();
+            persistOutbox();
+            serverOnline = true; needPin = false;
+            setSync();
+          }
+          serverOnline = true; needPin = false;
+          if (pendingPull || problems.length) {
+            pendingPull = false;
+            if (!(await pull())) pendingPull = true;   // new edits arrived mid-fetch: go again
+          }
+        } while (outbox.length || pendingPull);
+        if (problems.length) showCustomAlert(problems[0]);
+      } catch (err) {
+        serverOnline = false;
+        if (err.status === 401) { needPin = true; promptPin(!!pin); }
+      } finally {
+        flushing = false;
+        setSync();
+      }
+    }
+
+    function replaceMonth(m, recs) {
+      for (const k of Object.keys(records)) if (k.slice(-10, -3) === m) delete records[k];
+      for (const r of recs) {
+        records[key(r.empId, r.date)] = { status: r.status, in: r.in, out: r.out, remarks: r.remarks };
+      }
+    }
+
+    /** Refresh employees + the visible month from the server. Returns false if discarded. */
+    async function pull() {
+      const seq = opSeq, m = month();
+      const [emps, recs, st] = await Promise.all([api('GET', '/api/employees'), api('GET', '/api/records?month=' + m), api('GET', '/api/settings')]);
+      if (!Array.isArray(emps) || !Array.isArray(recs) || !st || typeof st !== 'object') {
+        const err = new Error('Backend not reachable (bad API response)'); err.network = true; throw err;
+      }
+      if (seq !== opSeq || outbox.length) return false;   // local edits are newer than this snapshot
+      employees = emps;
+      settings = st;
+      replaceMonth(m, recs);
+      persistCache();
+      const typing = document.activeElement && document.activeElement.closest && document.activeElement.closest('#dailyRows');
+      renderAll({ keepDaily: !!typing });
+      return true;
+    }
+
+    // ---------------------------------------------------------------- Mutations
+    function setRec(id, date, field, value) {
+      const k = key(id, date);
+      const cur = (records[k] = records[k] || {});
+      cur[field] = value;
+      if (!cur.status && !cur.in && !cur.out && !cur.remarks) delete records[k];
+      persistCache();
+      enqueue({ t: 'rec', empId: id, date, patch: { [field]: value } });
+    }
+
+    function applyBulkLocal(items, status, onlyEmpty) {
+      items.forEach(it => {
+        const k = key(it.empId, it.date);
+        if (onlyEmpty && records[k] && records[k].status) return;
+        records[k] = records[k] || {};
+        records[k].status = status;
+      });
+      persistCache();
+    }
+
+    function bulkApply() {
+      const s = $('bulkStatus').value;
+      if (!s) return showCustomAlert('Please choose a status from the quick action dropdown first.');
+      const date = currentDate();
+      const items = filteredEmployees().map(e => ({ empId: e.id, date }));
+      if (!items.length) return;
+      applyBulkLocal(items, s, false);
+      enqueue({ t: 'bulk', items, status: s, onlyEmpty: false });
+      renderAll();
+    }
+
+    function autoFillSundays() {
+      const [y, m] = month().split('-').map(Number);
+      const emps = filteredEmployees(), items = [];
+      for (let d = 1; d <= days(); d++) {
+        if (new Date(y, m - 1, d).getDay() === 0) emps.forEach(e => items.push({ empId: e.id, date: dateStr(y, m, d) }));
+      }
+      if (!items.length) return;
+      applyBulkLocal(items, 'S', true);
+      enqueue({ t: 'bulk', items, status: 'S', onlyEmpty: true });
+      renderAll();
+    }
+
+    function openHolidayModal() { $('holidayDatePick').value = currentDate(); $('holidayModal').classList.remove('hidden'); }
+    function closeHolidayModal() { $('holidayModal').classList.add('hidden'); }
+    function applyHoliday() {
+      const date = $('holidayDatePick').value;
+      if (!date) return;
+      const items = filteredEmployees().map(e => ({ empId: e.id, date }));
+      closeHolidayModal();
+      if (!items.length) return;
+      applyBulkLocal(items, 'H', false);
+      enqueue({ t: 'bulk', items, status: 'H', onlyEmpty: false });
+      renderAll();
+    }
+
+    function confirmClearMonth() {
+      const m = month();
+      showCustomConfirm(`Clear ALL attendance records for ${m}? This cannot be undone unless you exported a backup.`, ok => {
+        if (!ok) return;
+        Object.keys(records).forEach(k => { if (k.slice(-10, -3) === m) delete records[k]; });
+        persistCache();
+        enqueue({ t: 'clearMonth', month: m });
+        renderAll();
+      });
+    }
+
+    function openEmployee(i = null) {
+      activeEdit = i;
+      $('modalTitle').textContent = i === null ? 'Add Employee' : 'Edit Employee';
+      const e = i === null ? { id: '', name: '', supervisor: '' } : employees[i];
+      $('empId').value = e.id;
+      $('empName').value = e.name;
+      $('empSupervisor').value = e.supervisor;
+      $('modal').classList.remove('hidden');
+      setTimeout(() => $('empId').focus(), 50);
+    }
+    function closeModal() { $('modal').classList.add('hidden'); }
+
+    function saveEmployee() {
+      const e = { id: $('empId').value.trim(), name: $('empName').value.trim(), supervisor: $('empSupervisor').value.trim() };
+      if (!e.id || !e.name) return showCustomAlert('Employee ID and Employee Name are required fields.');
+      if (employees.some((x, i) => x.id === e.id && i !== activeEdit)) return showCustomAlert('An employee with this Employee ID already exists.');
+
+      if (activeEdit === null) {
+        employees.push(e);
+        enqueue({ t: 'empAdd', emp: e });
+      } else {
+        const oldId = employees[activeEdit].id;
+        if (oldId !== e.id) {   // keep local history attached to the renamed ID (server does the same)
+          Object.keys(records).forEach(k => {
+            if (k.slice(0, -11) === oldId) { records[key(e.id, k.slice(-10))] = records[k]; delete records[k]; }
+          });
+        }
+        employees[activeEdit] = e;
+        enqueue({ t: 'empUpd', oldId, emp: e });
+      }
+      persistCache();
+      closeModal();
+      renderAll();
+    }
+
+    function confirmDeleteEmployee(i) {
+      showCustomConfirm(`Delete ${employees[i].name} from the employee master? Existing attendance history is retained.`, ok => {
+        if (!ok) return;
+        const id = employees[i].id;
+        employees.splice(i, 1);
+        persistCache();
+        enqueue({ t: 'empDel', id });
+        renderAll();
+      });
+    }
+
+    // ---------------------------------------------------------------- Rendering
+    function fillFilters() {
+      const sel = $('supervisorFilter'), v = sel.value;
+      const list = [...new Set(employees.map(e => e.supervisor).filter(Boolean))].sort();
+      sel.innerHTML = '<option value="">All Supervisors</option>' + list.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+      sel.value = v;
+      const bs = $('bulkStatus'), bv = bs.value;
+      bs.innerHTML = '<option value="">Choose Status</option>' + statuses.map(s => `<option value="${esc(s.code)}">${esc(s.code)} - ${esc(s.label)}</option>`).join('');
+      bs.value = bv;
+    }
+
+    function renderStats() {
+      const emps = filteredEmployees();
+      const counts = { P: 0, WFH: 0, SV: 0, CPV: 0, 'P/2': 0, A: 0, L: 0 };
+      const m = month(), n = days();
+      for (const e of emps) for (let d = 1; d <= n; d++) {
+        const s = getRec(e.id, m + '-' + pad(d)).status;
+        if (s === 'P' || s === 'WFH' || s === 'SV' || s === 'CPV') {
+          counts.P += 1;
+        } else if (s === 'P/2') {
+          counts.P += 0.5;
+          counts['P/2'] += 1;
+        } else if (counts[s] !== undefined) {
+          counts[s]++;
+        }
+      }
+      const data = [
+        ['Employees', emps.length, 'In current filter'],
+        ['Present (P)', fmtNum(counts.P), 'Includes P, WFH, SV, CPV & ½ P/2'],
+        ['Half Days (P/2)', counts['P/2'], 'Half-day entries'],
+        ['Absent (A)', counts.A, 'Marked absent'],
+        ['Leave (L)', counts.L, 'Approved leaves']
+      ];
+      $('stats').innerHTML = data.map(a => `
+        <div class="bg-white border border-slate-200 rounded-xl p-3 md:p-3.5 shadow-sm">
+          <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">${esc(a[0])}</div>
+          <div class="text-2xl font-extrabold text-slate-900 mt-1">${a[1]}</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">${esc(a[2])}</div>
+        </div>`).join('');
+    }
+
+    function statusOptions(selected) {
+      return '<option value="">Not Marked</option>' + statuses.map(s =>
+        `<option value="${esc(s.code)}" ${selected === s.code ? 'selected' : ''}>${esc(s.code)} - ${esc(s.label)}</option>`).join('');
+    }
+
+    function renderDaily() {
+      const date = currentDate();
+      $('datePick').value = date;
+      const [y, mo, d] = date.split('-').map(Number);
+      $('dayLabel').textContent = new Date(y, mo - 1, d).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+
+      const list = filteredEmployees();
+      $('dailyRows').innerHTML = list.map(e => {
+        const r = getRec(e.id, date), s = statusByCode(r.status);
+        return `
+          <tr class="hover:bg-slate-50/80 transition" data-emp="${esc(e.id)}">
+            <td data-label="Emp ID" class="c-id p-3 font-mono font-bold text-slate-600">${esc(e.id)}</td>
+            <td class="c-name p-3 font-semibold text-slate-900">${esc(e.name)}</td>
+            <td data-label="Supervisor" class="c-sup p-3 text-slate-500">${esc(e.supervisor)}</td>
+            <td data-label="Status" class="c-status p-3">
+              <div class="flex items-center gap-2">
+                <select class="fld" data-field="status" aria-label="Status for ${esc(e.name)}">${statusOptions(r.status)}</select>
+                <span class="badge-slot">${s ? `<span class="status-badge ${badgeClass(s.code)}">${esc(s.code)}</span>` : ''}</span>
+              </div>
+            </td>
+            <td data-label="In Time" class="c-in p-3"><div class="flex gap-1"><input type="time" class="fld" data-field="in" value="${esc(r.in || '')}" aria-label="In time for ${esc(e.name)}"><button type="button" class="now-btn" data-now="in" aria-label="Set in time to now">Now</button></div></td>
+            <td data-label="Out Time" class="c-out p-3"><div class="flex gap-1"><input type="time" class="fld" data-field="out" value="${esc(r.out || '')}" aria-label="Out time for ${esc(e.name)}"><button type="button" class="now-btn" data-now="out" aria-label="Set out time to now">Now</button></div></td>
+            <td data-label="Hours Worked" class="c-hrs hrs p-3 font-medium text-slate-600">${hoursHtml(r)}</td>
+            <td data-label="Remarks" class="c-rem p-3"><input class="fld md:min-w-[140px] w-full" data-field="remarks" value="${esc(r.remarks || '')}" placeholder="Optional remarks..." aria-label="Remarks for ${esc(e.name)}"></td>
+          </tr>`;
+      }).join('') || `<tr><td colspan="8" class="p-6 text-center text-slate-400">${employees.length ? 'No employees match the filters.' : 'No employees yet.'}</td></tr>`;
+    }
+
+    function renderCalendar() {
+      const [y, m] = month().split('-').map(Number);
+      const first = new Date(y, m - 1, 1).getDay(), total = days();
+      const emps = filteredEmployees(), sel = currentDate(), today = todayStr();
+      $('calendarTitle').textContent = new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+
+      let html = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(h =>
+        `<div class="text-center text-[10px] sm:text-[11px] font-extrabold text-slate-400 uppercase py-1">${h}</div>`).join('');
+      for (let i = 0; i < first; i++) html += '<div></div>';
+      for (let d = 1; d <= total; d++) {
+        const dt = dateStr(y, m, d);
+        const marked = emps.filter(e => getRec(e.id, dt).status).length;
+        const present = emps.filter(e => getRec(e.id, dt).status === 'P').length;
+        const ring = dt === sel ? 'border-blue-600 ring-2 ring-blue-200' : dt === today ? 'border-blue-400' : 'border-slate-200';
+        html += `
+          <button type="button" onclick="selectDate('${dt}')" class="text-left bg-white border ${ring} hover:border-blue-400 rounded-lg sm:rounded-xl p-1.5 sm:p-2 min-h-[64px] sm:min-h-[90px] transition flex flex-col justify-between">
+            <span class="font-extrabold text-xs ${dt === today ? 'text-blue-700' : 'text-slate-800'}">${d}</span>
+            <span class="flex flex-col gap-0.5 mt-1">
+              ${marked ? `<span class="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1 rounded self-start">${marked}/${emps.length}</span>` : ''}
+              ${present ? `<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1 rounded border border-emerald-100 self-start">${present}<span class="hidden sm:inline"> Present</span></span>` : ''}
+            </span>
+          </button>`;
+      }
+      $('calendarGrid').innerHTML = html;
+    }
+
+    function renderEmployees() {
+      $('employeeRows').innerHTML = employees.map((e, i) => `
+        <tr class="hover:bg-slate-50 transition">
+          <td data-label="Emp ID" class="c-id p-3 font-mono font-bold text-slate-600">${esc(e.id)}</td>
+          <td class="c-name p-3 font-semibold text-slate-900">${esc(e.name)}</td>
+          <td data-label="Supervisor" class="c-sup p-3 text-slate-500">${esc(e.supervisor)}</td>
+          <td class="c-act p-3 text-right">
+            <button onclick="openEmployee(${i})" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-3 py-1.5 rounded-md text-xs transition mr-1">Edit</button>
+            <button onclick="confirmDeleteEmployee(${i})" class="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold px-3 py-1.5 rounded-md text-xs transition">Delete</button>
+          </td>
+        </tr>`).join('') || '<tr><td colspan="4" class="p-6 text-center text-slate-400">No employees yet.</td></tr>';
+    }
+
+    function renderReport() {
+      $('reportRows').innerHTML = filteredEmployees().map(e => {
+        const { c, marked, late, payable } = monthStats(e);
+        return `
+          <tr class="hover:bg-slate-50 transition">
+            <td data-label="Emp ID" class="c-id p-3 font-mono font-bold text-slate-600">${esc(e.id)}</td>
+            <td class="c-name p-3 font-semibold text-slate-900">${esc(e.name)}</td>
+            <td data-label="P" class="c-num p-3 text-center font-bold text-emerald-600">${c.P}</td>
+            <td data-label="P/2" class="c-num p-3 text-center font-bold text-orange-600">${c['P/2']}</td>
+            <td data-label="A" class="c-num p-3 text-center font-bold text-rose-600">${c.A}</td>
+            <td data-label="L" class="c-num p-3 text-center font-bold text-amber-600">${c.L}</td>
+            <td data-label="WFH" class="c-num p-3 text-center font-bold text-blue-600">${c.WFH}</td>
+            <td data-label="Visits" class="c-num p-3 text-center font-bold text-cyan-600">${c.SV + c.CPV}</td>
+            <td data-label="Sun/Hol" class="c-num p-3 text-center font-bold text-purple-600">${c.S + c.H}</td>
+            <td data-label="Late" class="c-num p-3 text-center font-bold text-rose-500">${late}</td>
+            <td data-label="Payable" class="c-num p-3 text-center font-extrabold text-emerald-700">${fmtNum(payable)}</td>
+            <td data-label="Total" class="c-num p-3 text-center font-bold text-slate-800">${marked}</td>
+          </tr>`;
+      }).join('');
+    }
+
+    function renderMuster() {
+      const [y, m] = month().split('-').map(Number), n = days();
+      $('musterTitle').textContent = new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+      let head = '<tr><th>Employee</th>';
+      for (let d = 1; d <= n; d++) {
+        const wd = new Date(y, m - 1, d).getDay();
+        head += `<th class="${wd === 0 ? 'sun' : ''}">${d}<span>${'SMTWTFS'[wd]}</span></th>`;
+      }
+      $('musterHead').innerHTML = head + '<th>P</th><th>A</th><th>L</th><th>Pay</th></tr>';
+      $('musterBody').innerHTML = filteredEmployees().map(e => {
+        const { c, totalPresent, payable } = monthStats(e);
+        let row = `<td title="${esc(e.id)}"><div class="font-semibold text-slate-800 truncate">${esc(e.name)}</div><div class="text-[9px] text-slate-400 font-mono">${esc(e.id)}</div></td>`;
+        for (let d = 1; d <= n; d++) {
+          const s = getRec(e.id, dateStr(y, m, d)).status;
+          const wd = new Date(y, m - 1, d).getDay();
+          row += `<td class="${wd === 0 ? 'sun' : ''}">${s ? `<span class="status-badge ${badgeClass(s)}">${esc(s)}</span>` : ''}</td>`;
+        }
+		return `<tr>${row}<td class="tot">${fmtNum(totalPresent)}</td><td class="tot">${c.A}</td><td class="tot">${c.L}</td><td class="tot">${fmtNum(payable)}</td></tr>`;
+      }).join('') || `<tr><td colspan="${n + 5}" class="p-6 text-slate-400">No employees match the filters.</td></tr>`;
+    }
+
+    function exportMuster() {
+      const [y, m] = month().split('-').map(Number), n = days();
+      const head = ['Emp ID', 'Employee'];
+      for (let d = 1; d <= n; d++) head.push(d);
+      head.push('P', 'A', 'L', 'Payable');
+      const rows = [head];
+      filteredEmployees().forEach(e => {
+        const { c, totalPresent, payable } = monthStats(e);
+        const r = [e.id, e.name];
+        for (let d = 1; d <= n; d++) r.push(getRec(e.id, dateStr(y, m, d)).status || '');
+        r.push(fmtNum(totalPresent), c.A, c.L, fmtNum(payable));
+        rows.push(r);
+      });
+      download('Muster_' + month() + '.csv', csv(rows));
+    }
+
+    function renderLight() { renderStats(); renderCalendar(); renderReport(); renderMuster(); }
+
+    function renderAll(opts = {}) {
+      fillFilters();
+      renderStats();
+      if (!opts.keepDaily) renderDaily();
+      renderCalendar();
+      renderEmployees();
+      renderReport();
+      renderMuster();
+    }
+
+    // ---------------------------------------------------------------- Navigation
+    function showTab(id) {
+      ['register', 'calendar', 'muster', 'employees', 'reports'].forEach(x => $(x).classList.toggle('hidden', x !== id));
+      document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === id));
+      window.scrollTo({ top: 0 });
+    }
+
+    function gotoDate(d) {
+      const m = d.slice(0, 7), changed = m !== month();
+      if (changed) $('monthPick').value = m;
+      $('datePick').value = d;
+      renderAll();
+      if (changed) flush(true);
+    }
+    function selectDate(d) { gotoDate(d); showTab('register'); }
+    function shiftDate(n) {
+      const [y, m, d] = currentDate().split('-').map(Number);
+      const t = new Date(y, m - 1, d + n);
+      gotoDate(dateStr(t.getFullYear(), t.getMonth() + 1, t.getDate()));
+    }
+
+    // ---------------------------------------------------------------- Export / backup
+    const csv = rows => rows.map(r => r.map(v => '"' + String(v ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
+
+    function download(name, content, type = 'text/csv;charset=utf-8') {
+      const a = document.createElement('a'), u = URL.createObjectURL(new Blob([content], { type }));
+      a.href = u; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 1500);
+    }
+
+    function exportCSV() {
+      const date = currentDate();
+      const rows = [['Emp ID', 'Employee', 'Supervisor', 'Date', 'Status', 'In Time', 'Out Time', 'Hours Worked', 'Remarks']];
+      filteredEmployees().forEach(e => {
+        const r = getRec(e.id, date);
+        rows.push([e.id, e.name, e.supervisor, date, r.status || '', r.in || '', r.out || '', calculateHours(r.in, r.out), r.remarks || '']);
+      });
+      download('Attendance_' + date + '.csv', csv(rows));
+    }
+
+    function exportReport() {
+      const rows = [['Emp ID', 'Employee', 'Present', 'Half Day', 'Absent', 'Leave', 'WFH', 'Visits', 'Holiday/Sunday', 'Late', 'Payable Days', 'Total Marked']];
+      $('reportRows').querySelectorAll('tr').forEach(tr => rows.push([...tr.children].map(td => td.textContent.trim())));
+      download('Attendance_Report_' + month() + '.csv', csv(rows));
+    }
+
+    async function exportBackup() {
+      let data;
+      try {
+        if (outbox.length) await flush();
+        data = await api('GET', '/api/backup');
+      } catch (e) {
+        data = { version: 1, settings, employees, records, exportedAt: new Date().toISOString() };
+        showCustomAlert('Server unreachable. Exported only the data cached on this device (months you have opened).');
+      }
+      download('NTPL_Attendance_Backup_' + todayStr() + '.json', JSON.stringify(data, null, 2), 'application/json');
+    }
+
+    function importBackup(ev) {
+      const f = ev.target.files[0];
+      if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => {
+        let d;
+        try {
+          d = JSON.parse(rd.result);
+          if (!Array.isArray(d.employees) || !d.records || typeof d.records !== 'object') throw Error();
+        } catch (e) {
+          return showCustomAlert('Invalid or corrupted attendance backup JSON file.');
+        }
+        showCustomConfirm('Replace ALL employees and attendance on the server with this backup file?', async ok => {
+          if (!ok) return;
+          if (outbox.length) await flush();
+          if (outbox.length) return showCustomAlert('There are unsynced changes. Connect to the server and try again.');
+          try {
+            await api('POST', '/api/restore', { employees: d.employees, records: d.records, settings: d.settings });
+            records = {};
+            await pull();
+            showCustomAlert('Backup imported successfully.');
+          } catch (e) {
+            showCustomAlert(e.network ? 'Server unreachable. Backup was not imported.' : e.message);
+          }
+        });
+      };
+      rd.readAsText(f);
+      ev.target.value = '';
+    }
+
+    // ---------------------------------------------------------------- Modals
+    function showCustomAlert(msg) {
+      $('confirmIcon').textContent = '!';
+      $('confirmIcon').className = 'w-12 h-12 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-3 text-xl font-bold';
+      $('confirmTitle').textContent = 'Notice';
+      $('confirmMessage').textContent = msg;
+      $('confirmCancelBtn').classList.add('hidden');
+      confirmCallback = null;
+      $('confirmModal').classList.remove('hidden');
+    }
+    function showCustomConfirm(msg, cb) {
+      $('confirmIcon').textContent = '?';
+      $('confirmIcon').className = 'w-12 h-12 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-3 text-xl font-bold';
+      $('confirmTitle').textContent = 'Please Confirm';
+      $('confirmMessage').textContent = msg;
+      $('confirmCancelBtn').classList.remove('hidden');
+      confirmCallback = cb;
+      $('confirmModal').classList.remove('hidden');
+    }
+    function closeConfirmModal(res) {
+      $('confirmModal').classList.add('hidden');
+      const cb = confirmCallback;
+      confirmCallback = null;
+      if (cb) cb(res);
+    }
+
+    // ---------------------------------------------------------------- Settings / PIN
+    function openSettings() {
+      $('setShift').value = settings.shiftStart;
+      $('setGrace').value = settings.graceMin;
+      $('setHours').value = settings.workHours;
+      $('settingsModal').classList.remove('hidden');
+    }
+    function saveSettings() {
+      const st = { shiftStart: $('setShift').value, graceMin: parseInt($('setGrace').value, 10), workHours: parseFloat($('setHours').value) };
+      if (!st.shiftStart || !(st.graceMin >= 0 && st.graceMin <= 180) || !(st.workHours >= 1 && st.workHours <= 24)) {
+        return showCustomAlert('Enter a valid shift start, grace period (0-180) and work hours (1-24).');
+      }
+      settings = st;
+      persistCache();
+      enqueue({ t: 'settings', settings: st });
+      $('settingsModal').classList.add('hidden');
+      renderAll();
+    }
+
+    function promptPin(wrong) {
+      if (!$('pinModal').classList.contains('hidden')) return;
+      $('pinMsg').textContent = wrong ? 'Incorrect PIN. Try again.' : 'This app is protected.';
+      $('pinInput').value = '';
+      $('pinModal').classList.remove('hidden');
+      setTimeout(() => $('pinInput').focus(), 50);
+    }
+    function submitPin() {
+      pin = $('pinInput').value.trim();
+      try { localStorage.setItem('ntpl_pin', pin); } catch (e) {}
+      $('pinModal').classList.add('hidden');
+      flush(true);
+    }
+    $('pinInput').addEventListener('keydown', e => { if (e.key === 'Enter') submitPin(); });
+
+    // ---------------------------------------------------------------- Menu / install
+    function menuDo(fn) { $('menu').classList.add('hidden'); $('menuBtn').setAttribute('aria-expanded', 'false'); fn(); }
+    $('menuBtn').addEventListener('click', e => {
+      e.stopPropagation();
+      const open = $('menu').classList.toggle('hidden') === false;
+      $('menuBtn').setAttribute('aria-expanded', String(open));
+    });
+    document.addEventListener('click', e => { if (!e.target.closest('#menu')) $('menu').classList.add('hidden'); });
+
+    let deferredPrompt = null;
+    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; $('installBtn').classList.remove('hidden'); });
+    window.addEventListener('appinstalled', () => { deferredPrompt = null; $('installBtn').classList.add('hidden'); });
+    async function installApp() {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      $('installBtn').classList.add('hidden');
+    }
+    const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (isIOS && !isStandalone) $('iosInstallBtn').classList.remove('hidden');
+    function iosInstallHelp() { showCustomAlert('In Safari, tap the Share button, then choose "Add to Home Screen".'); }
+
+    // ---------------------------------------------------------------- Events + boot
+    $('dailyRows').addEventListener('change', ev => {
+      const el = ev.target.closest('[data-field]');
+      if (!el) return;
+      const tr = el.closest('tr'), id = tr.dataset.emp, date = currentDate(), field = el.dataset.field;
+      setRec(id, date, field, el.value);
+      // Update just this row in place so focus isn't lost while moving between fields
+      const r = getRec(id, date), s = statusByCode(r.status);
+      tr.querySelector('.hrs').innerHTML = hoursHtml(r);
+      tr.querySelector('.badge-slot').innerHTML = s ? `<span class="status-badge ${badgeClass(s.code)}">${esc(s.code)}</span>` : '';
+      renderLight();
+    });
+
+    $('dailyRows').addEventListener('click', ev => {
+      const b = ev.target.closest('[data-now]');
+      if (!b) return;
+      const tr = b.closest('tr');
+      const inp = tr.querySelector(`input[data-field="${b.dataset.now}"]`);
+      const n = new Date();
+      inp.value = pad(n.getHours()) + ':' + pad(n.getMinutes());
+      const sel = tr.querySelector('select[data-field="status"]');
+      if (b.dataset.now === 'in' && !sel.value) { sel.value = 'P'; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    $('monthPick').addEventListener('change', () => {
+      if (!$('monthPick').value) $('monthPick').value = todayStr().slice(0, 7);
+      $('datePick').value = defaultDateFor(month());
+      renderAll();
+      flush(true);
+    });
+    $('datePick').addEventListener('change', () => {
+      if (!$('datePick').value) return;
+      gotoDate($('datePick').value);
+    });
+    $('supervisorFilter').addEventListener('change', () => renderAll());
+    $('searchBox').addEventListener('input', () => renderAll());
+    $('syncBadge').addEventListener('click', () => flush(true));
+    $('moreToggle').addEventListener('click', () => {
+      const f = $('moreFilters');
+      f.classList.toggle('hidden');
+      f.classList.toggle('contents');
+      $('moreToggle').setAttribute('aria-expanded', String(!f.classList.contains('hidden')));
+    });
+    ['modal', 'holidayModal', 'settingsModal'].forEach(id => $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).classList.add('hidden'); }));
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') ['modal', 'holidayModal', 'settingsModal'].forEach(id => $(id).classList.add('hidden'));
+    });
+
+    window.addEventListener('online', () => flush(true));
+    window.addEventListener('offline', () => { serverOnline = false; setSync(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') flush(true); });
+    setInterval(() => { if (serverOnline === false || outbox.length) flush(true); }, 30000);
+
+    // Initial render from cache, then sync with the server
+    $('monthPick').value = todayStr().slice(0, 7);
+    $('datePick').value = todayStr();
+    renderAll();
+    setSync();
+    flush(true);
+
+    // Service worker (real file so the app is installable and works offline)
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+    }
+  </script>
+</body>
+</html>
