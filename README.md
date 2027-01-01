@@ -1,4 +1,4 @@
-# NTPL Attendance Manager (PWA + Express + Supabase)
+# NTPL Attendance Manager (PWA + Express + SQLite)
 
 ## Run
 
@@ -69,11 +69,3 @@ classes to `public/index.html`, run `npm run build:css`.
 
 There is no login. Anyone who can reach the URL can read and edit attendance, so keep it on a
 private network/VPN or put auth (e.g. basic auth in your reverse proxy) in front of it.
-
-## Supabase setup
-
-1. Supabase Dashboard > SQL Editor > run `supabase/schema.sql`.
-2. `cp .env.example .env` and fill `SUPABASE_URL` + `SUPABASE_SERVICE_KEY` (Project Settings > API > service_role).
-3. `npm install && npm run migrate` (loads the newest file from `Backup/`), then `npm start`.
-
-The service key stays on the server; tables have RLS enabled with no policies, so the public anon key cannot read them.

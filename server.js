@@ -1,78 +1,97 @@
-// NTPL Attendance Manager - Express + Supabase (Postgres) backend
-// Run:  npm install && npm start
-// Env (see .env.example): SUPABASE_URL, SUPABASE_SERVICE_KEY, optional APP_PIN, PORT
+// NTPL Attendance Manager - Express + SQLite backend
+// Run:  npm install && npm start     (optional: APP_PIN=1234 PORT=3000 DB_FILE=./data/attendance.db)
 const express = require('express');
+const { DatabaseSync } = require('node:sqlite');   // built into Node 22.5+ (no npm install / compiler needed)
 const path = require('path');
-const { createClient } = require('@supabase/supabase-js');
+const fs = require('fs');
 
 const PORT = process.env.PORT || 3000;
 const APP_PIN = process.env.APP_PIN || '';
-const { SUPABASE_URL, SUPABASE_SERVICE_KEY } = process.env;
-if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
-  console.error('Missing SUPABASE_URL / SUPABASE_SERVICE_KEY. Copy .env.example to .env and fill it in.');
-  process.exit(1);
-}
-// service_role key: server-side ONLY. Never put it in public/index.html.
-const sb = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+const DB_FILE = process.env.DB_FILE || path.join(__dirname, 'data', 'attendance.db');
+fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
+
+const db = new DatabaseSync(DB_FILE);
+db.exec('PRAGMA journal_mode = WAL');
+db.transaction = fn => () => {
+  db.exec('BEGIN');
+  try { const r = fn(); db.exec('COMMIT'); return r; }
+  catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
+};
+db.exec(`
+  CREATE TABLE IF NOT EXISTS employees (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', supervisor TEXT NOT NULL DEFAULT '',
+    seq INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS records (
+    emp_id TEXT NOT NULL, date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '', in_time TEXT NOT NULL DEFAULT '',
+    out_time TEXT NOT NULL DEFAULT '', remarks TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (emp_id, date)
+  );
+  CREATE INDEX IF NOT EXISTS idx_records_date ON records(date);
+  CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`);
 
 const DEFAULT_SETTINGS = { shiftStart: '09:30', graceMin: 10, workHours: 8 };
+const q = {
+  empList: db.prepare('SELECT id, name, supervisor FROM employees ORDER BY seq, id'),
+  empGet: db.prepare('SELECT id FROM employees WHERE id = ?'),
+  empIns: db.prepare('INSERT INTO employees (id, name, supervisor, seq) VALUES (?, ?, ?, (SELECT COALESCE(MAX(seq),0)+1 FROM employees))'),
+  empUpd: db.prepare('UPDATE employees SET id = ?, name = ?, supervisor = ? WHERE id = ?'),
+  empDel: db.prepare('DELETE FROM employees WHERE id = ?'),
+  recMoveEmp: db.prepare('UPDATE records SET emp_id = ? WHERE emp_id = ?'),
+  recDelEmp: db.prepare('DELETE FROM records WHERE emp_id = ?'),
+  recMonth: db.prepare("SELECT emp_id, date, status, in_time, out_time, remarks FROM records WHERE date LIKE ? || '-%'"),
+  recGet: db.prepare('SELECT status, in_time, out_time, remarks FROM records WHERE emp_id = ? AND date = ?'),
+  recUp: db.prepare(`INSERT INTO records (emp_id, date, status, in_time, out_time, remarks) VALUES (?,?,?,?,?,?)
+                     ON CONFLICT(emp_id, date) DO UPDATE SET status=excluded.status, in_time=excluded.in_time,
+                     out_time=excluded.out_time, remarks=excluded.remarks`),
+  recDel: db.prepare('DELETE FROM records WHERE emp_id = ? AND date = ?'),
+  recClearMonth: db.prepare("DELETE FROM records WHERE date LIKE ? || '-%'"),
+  recAll: db.prepare('SELECT emp_id, date, status, in_time, out_time, remarks FROM records'),
+  recWipe: db.prepare('DELETE FROM records'),
+  empWipe: db.prepare('DELETE FROM employees'),
+  setGet: db.prepare('SELECT key, value FROM settings'),
+  setUp: db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+};
+
 const str = v => (v === undefined || v === null ? '' : String(v));
 const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s);
 const isMonth = s => /^\d{4}-\d{2}$/.test(s);
 const rowOut = r => ({ empId: r.emp_id, date: r.date, status: r.status, in: r.in_time, out: r.out_time, remarks: r.remarks });
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
-const ok = (r) => { if (r.error) throw r.error; return r.data; };
 
-// Supabase caps responses at 1000 rows; page through
-async function fetchAll(build) {
-  const out = [];
-  for (let from = 0; ; from += 1000) {
-    const rows = ok(await build().range(from, from + 999));
-    out.push(...rows);
-    if (rows.length < 1000) return out;
-  }
-}
-const empList = () => fetchAll(() => sb.from('employees').select('id,name,supervisor').order('seq').order('id'));
-const empExists = async id => !!ok(await sb.from('employees').select('id').eq('id', id).maybeSingle());
-
-async function getSettings() {
+function getSettings() {
   const s = { ...DEFAULT_SETTINGS };
-  for (const { key, value } of ok(await sb.from('settings').select('key,value'))) { try { s[key] = JSON.parse(value); } catch (e) {} }
+  for (const { key, value } of q.setGet.all()) { try { s[key] = JSON.parse(value); } catch (e) {} }
   return s;
 }
-async function saveSettings(input) {
+function saveSettings(input) {
   const s = input || {};
   const out = {
     shiftStart: /^\d{2}:\d{2}$/.test(str(s.shiftStart)) ? s.shiftStart : DEFAULT_SETTINGS.shiftStart,
     graceMin: Number.isFinite(+s.graceMin) ? +s.graceMin : DEFAULT_SETTINGS.graceMin,
     workHours: Number.isFinite(+s.workHours) ? +s.workHours : DEFAULT_SETTINGS.workHours
   };
-  ok(await sb.from('settings').upsert(Object.entries(out).map(([key, v]) => ({ key, value: JSON.stringify(v) }))));
+  for (const k of Object.keys(out)) q.setUp.run(k, JSON.stringify(out[k]));
   return out;
 }
 
 // merge a patch into one record; delete the row if it ends up empty
-async function patchRecord(empId, date, patch) {
-  const cur = ok(await sb.from('records').select('status,in_time,out_time,remarks').eq('emp_id', empId).eq('date', date).maybeSingle())
-    || { status: '', in_time: '', out_time: '', remarks: '' };
+function patchRecord(empId, date, patch) {
+  const cur = q.recGet.get(empId, date) || { status: '', in_time: '', out_time: '', remarks: '' };
   const n = {
     status: 'status' in patch ? str(patch.status) : cur.status,
     in_time: 'in' in patch ? str(patch.in) : cur.in_time,
     out_time: 'out' in patch ? str(patch.out) : cur.out_time,
     remarks: 'remarks' in patch ? str(patch.remarks) : cur.remarks
   };
-  if (!n.status && !n.in_time && !n.out_time && !n.remarks) ok(await sb.from('records').delete().eq('emp_id', empId).eq('date', date));
-  else ok(await sb.from('records').upsert({ emp_id: empId, date, ...n }));
+  if (!n.status && !n.in_time && !n.out_time && !n.remarks) q.recDel.run(empId, date);
+  else q.recUp.run(empId, date, n.status, n.in_time, n.out_time, n.remarks);
 }
 
 const app = express();
 app.use(express.json({ limit: '25mb' }));
-
-// async handler wrapper -> JSON errors
-const h = fn => (req, res) => Promise.resolve(fn(req, res)).catch(e => {
-  console.error(e);
-  res.status(500).json({ error: e.message || 'Server error' });
-});
 
 // Optional PIN protection (set APP_PIN env var)
 app.use('/api', (req, res, next) => {
@@ -80,93 +99,93 @@ app.use('/api', (req, res, next) => {
   res.status(401).json({ error: 'PIN required' });
 });
 
-app.get('/api/health', h(async (req, res) => { ok(await sb.from('settings').select('key').limit(1)); res.json({ ok: true }); }));
+app.get('/api/health', (req, res) => res.json({ ok: true }));
 
 // ---- employees
-app.get('/api/employees', h(async (req, res) => res.json(await empList())));
-app.post('/api/employees', h(async (req, res) => {
+app.get('/api/employees', (req, res) => res.json(q.empList.all()));
+app.post('/api/employees', (req, res) => {
   const e = req.body || {};
   const id = str(e.id).trim();
   if (!id) return bad(res, 'Employee ID is required');
-  if (await empExists(id)) return bad(res, 'Employee ID already exists', 409);
-  const row = { id, name: str(e.name).trim(), supervisor: str(e.supervisor).trim() };
-  ok(await sb.from('employees').insert(row));
-  res.status(201).json(row);
-}));
-app.put('/api/employees/:id', h(async (req, res) => {
+  if (q.empGet.get(id)) return bad(res, 'Employee ID already exists', 409);
+  q.empIns.run(id, str(e.name).trim(), str(e.supervisor).trim());
+  res.status(201).json({ id, name: str(e.name).trim(), supervisor: str(e.supervisor).trim() });
+});
+app.put('/api/employees/:id', (req, res) => {
   const oldId = req.params.id, e = req.body || {};
-  if (!(await empExists(oldId))) return bad(res, 'Employee not found', 404);
+  if (!q.empGet.get(oldId)) return bad(res, 'Employee not found', 404);
   const id = str(e.id).trim() || oldId;
-  if (id !== oldId && await empExists(id)) return bad(res, 'Employee ID already exists', 409);
-  const row = { id, name: str(e.name).trim(), supervisor: str(e.supervisor).trim() };
-  ok(await sb.from('employees').update(row).eq('id', oldId));   // records follow via ON UPDATE CASCADE
-  res.json(row);
-}));
-app.delete('/api/employees/:id', h(async (req, res) => {
-  ok(await sb.from('employees').delete().eq('id', req.params.id));  // records go via ON DELETE CASCADE
+  if (id !== oldId && q.empGet.get(id)) return bad(res, 'Employee ID already exists', 409);
+  db.transaction(() => {
+    q.empUpd.run(id, str(e.name).trim(), str(e.supervisor).trim(), oldId);
+    if (id !== oldId) q.recMoveEmp.run(id, oldId);
+  })();
+  res.json({ id, name: str(e.name).trim(), supervisor: str(e.supervisor).trim() });
+});
+app.delete('/api/employees/:id', (req, res) => {
+  db.transaction(() => { q.recDelEmp.run(req.params.id); q.empDel.run(req.params.id); })();
   res.status(204).end();
-}));
+});
 
 // ---- records
-app.get('/api/records', h(async (req, res) => {
-  const m = str(req.query.month);
-  if (!isMonth(m)) return bad(res, 'month=YYYY-MM required');
-  const rows = await fetchAll(() => sb.from('records').select('emp_id,date,status,in_time,out_time,remarks').like('date', m + '-%').order('date').order('emp_id'));
-  res.json(rows.map(rowOut));
-}));
-app.delete('/api/records', h(async (req, res) => {
-  const m = str(req.query.month);
-  if (!isMonth(m)) return bad(res, 'month=YYYY-MM required');
-  ok(await sb.from('records').delete().like('date', m + '-%'));
+app.get('/api/records', (req, res) => {
+  if (!isMonth(str(req.query.month))) return bad(res, 'month=YYYY-MM required');
+  res.json(q.recMonth.all(req.query.month).map(rowOut));
+});
+app.delete('/api/records', (req, res) => {
+  if (!isMonth(str(req.query.month))) return bad(res, 'month=YYYY-MM required');
+  q.recClearMonth.run(req.query.month);
   res.status(204).end();
-}));
-app.put('/api/records/:empId/:date', h(async (req, res) => {
+});
+app.put('/api/records/:empId/:date', (req, res) => {
   const { empId, date } = req.params;
   if (!isDate(date)) return bad(res, 'Invalid date');
-  if (!(await empExists(empId))) return bad(res, 'Employee not found', 404);
-  await patchRecord(empId, date, req.body || {});
+  if (!q.empGet.get(empId)) return bad(res, 'Employee not found', 404);
+  patchRecord(empId, date, req.body || {});
   res.json({ ok: true });
-}));
-app.post('/api/records/bulk', h(async (req, res) => {
+});
+app.post('/api/records/bulk', (req, res) => {
   const { items, status, onlyEmpty } = req.body || {};
   if (!Array.isArray(items)) return bad(res, 'items required');
-  const valid = items.filter(it => it && isDate(str(it.date)) && str(it.empId));
-  if (valid.length) {
-    const ids = new Set((await empList()).map(e => e.id));
-    const dates = [...new Set(valid.map(i => i.date))];
-    const existing = await fetchAll(() => sb.from('records').select('emp_id,date,status,in_time,out_time,remarks').in('date', dates));
-    const byKey = new Map(existing.map(r => [r.emp_id + '|' + r.date, r]));
-    const upserts = [], deletes = [];
-    for (const it of valid) {
-      if (!ids.has(str(it.empId))) continue;
-      const cur = byKey.get(it.empId + '|' + it.date);
+  db.transaction(() => {
+    for (const it of items) {
+      if (!it || !isDate(str(it.date)) || !q.empGet.get(str(it.empId))) continue;
+      const cur = q.recGet.get(it.empId, it.date);
       if (onlyEmpty && cur && cur.status) continue;
-      const n = { emp_id: it.empId, date: it.date, status: str(status), in_time: cur ? cur.in_time : '', out_time: cur ? cur.out_time : '', remarks: cur ? cur.remarks : '' };
-      if (!n.status && !n.in_time && !n.out_time && !n.remarks) deletes.push(it); else upserts.push(n);
+      patchRecord(it.empId, it.date, { status: str(status) });
     }
-    for (let i = 0; i < upserts.length; i += 500) ok(await sb.from('records').upsert(upserts.slice(i, i + 500)));
-    for (const d of deletes) ok(await sb.from('records').delete().eq('emp_id', d.empId).eq('date', d.date));
-  }
+  })();
   res.json({ ok: true });
-}));
+});
 
 // ---- settings
-app.get('/api/settings', h(async (req, res) => res.json(await getSettings())));
-app.put('/api/settings', h(async (req, res) => res.json(await saveSettings(req.body))));
+app.get('/api/settings', (req, res) => res.json(getSettings()));
+app.put('/api/settings', (req, res) => res.json(saveSettings(req.body)));
 
 // ---- backup / restore
-app.get('/api/backup', h(async (req, res) => {
+app.get('/api/backup', (req, res) => {
   const records = {};
-  for (const r of await fetchAll(() => sb.from('records').select('emp_id,date,status,in_time,out_time,remarks').order('date').order('emp_id')))
-    records[r.emp_id + '_' + r.date] = { status: r.status, in: r.in_time, out: r.out_time, remarks: r.remarks };
-  res.json({ version: 1, exportedAt: new Date().toISOString(), settings: await getSettings(), employees: await empList(), records });
-}));
-app.post('/api/restore', h(async (req, res) => {
+  for (const r of q.recAll.all()) records[r.emp_id + '_' + r.date] = { status: r.status, in: r.in_time, out: r.out_time, remarks: r.remarks };
+  res.json({ version: 1, exportedAt: new Date().toISOString(), settings: getSettings(), employees: q.empList.all(), records });
+});
+app.post('/api/restore', (req, res) => {
   const { employees, records, settings } = req.body || {};
   if (!Array.isArray(employees) || !records || typeof records !== 'object') return bad(res, 'Invalid backup');
-  ok(await sb.rpc('restore_backup', { p_employees: employees, p_records: records, p_settings: settings || null }));
+  db.transaction(() => {
+    q.recWipe.run(); q.empWipe.run();
+    for (const e of employees) {
+      const id = str(e && e.id).trim();
+      if (id && !q.empGet.get(id)) q.empIns.run(id, str(e.name).trim(), str(e.supervisor).trim());
+    }
+    for (const [k, v] of Object.entries(records)) {
+      const date = k.slice(-10), empId = k.slice(0, -11);
+      if (!isDate(date) || !q.empGet.get(empId) || !v) continue;
+      q.recUp.run(empId, date, str(v.status), str(v.in), str(v.out), str(v.remarks));
+    }
+    if (settings) saveSettings(settings);
+  })();
   res.json({ ok: true });
-}));
+});
 
 app.use('/api', (req, res) => bad(res, 'Not found', 404));
 
@@ -181,7 +200,9 @@ self.addEventListener('activate',e=>e.waitUntil((async()=>{
 })()));`);
 });
 
-app.use(express.static(path.join(__dirname, 'public'), { setHeaders: res => res.set('Cache-Control', 'no-store') }));
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders: res => res.set('Cache-Control', 'no-store')
+}));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
-app.listen(PORT, () => console.log(`NTPL Attendance running on http://localhost:${PORT}  (Supabase: ${SUPABASE_URL})`));
+app.listen(PORT, () => console.log(`NTPL Attendance running on http://localhost:${PORT}  (DB: ${DB_FILE})`));
